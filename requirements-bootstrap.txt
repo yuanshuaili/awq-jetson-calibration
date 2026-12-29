@@ -1,0 +1,14 @@
+# Flat runtime list: installed ONLY with --target .deps --no-deps.
+# The platform-specific CUDA PyTorch must already be usable and is never installed here.
+-r requirements-core.txt
+packaging>=23,<26
+PyYAML>=6,<7
+regex>=2024.5,<2027
+filelock>=3.13,<4
+fsspec>=2024.2,<2027
+typing_extensions>=4.8,<5
+psutil>=5.9,<8
+urllib3>=1.26,<3
+certifi>=2024
+idna>=3.4,<4
+charset-normalizer>=3,<4
