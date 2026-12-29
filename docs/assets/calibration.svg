@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="282" viewBox="0 0 1080 282" role="img" aria-labelledby="title desc">
+  <title id="title">AWQ calibration on Jetson Orin Nano Super 8 GB</title>
+  <desc id="desc">Qwen2.5-0.5B, W4A16, group size 128. Broadcast and grouped calibration took 330.93 and 91.77 seconds. Peak CUDA allocations were 353.90 and 90.35 MiB. Both charts start at zero.</desc>
+  <style>
+    text { font-family: 'DejaVu Sans', Arial, sans-serif; fill: #172e43; font-size: 17px }
+    .heading { font-weight: bold; font-size: 21px }
+    .accent { fill: #00766d; font-weight: bold }
+    .caption { font-size: 16px; fill: #426078 }
+    .value { font-weight: bold; font-variant-numeric: tabular-nums }
+  </style>
+  <rect width="1080" height="282" rx="14" fill="#f3f7fa"/>
+  <g transform="translate(34 44)">
+    <text class="heading">Calibration time (s)</text>
+    <text x="470" text-anchor="end" class="accent">3.61× faster</text>
+    <text y="65">Broadcast</text>
+    <text y="123">Grouped</text>
+    <rect x="108" y="44" width="270" height="28" rx="4" fill="#667f95"/>
+    <rect x="108" y="102" width="74.88" height="28" rx="4" fill="#00867b"/>
+    <text x="391" y="65" class="value">330.93</text>
+    <text x="196" y="123" class="accent">91.77</text>
+  </g>
+  <path d="M540 27V187 M34 213H1046" stroke="#cbd8e0" stroke-width="1.5"/>
+  <g transform="translate(575 44)">
+    <text class="heading">Peak CUDA allocation (MiB)</text>
+    <text x="470" text-anchor="end" class="accent">−74.47%</text>
+    <text y="65">Broadcast</text>
+    <text y="123">Grouped</text>
+    <rect x="108" y="44" width="270" height="28" rx="4" fill="#667f95"/>
+    <rect x="108" y="102" width="68.93" height="28" rx="4" fill="#00867b"/>
+    <text x="391" y="65" class="value">353.90</text>
+    <text x="190" y="123" class="accent">90.35</text>
+  </g>
+  <text x="34" y="255" class="caption">Jetson Orin Nano Super 8 GB</text>
+  <text x="1046" y="255" text-anchor="end" class="caption">Qwen2.5-0.5B   ·   W4A16-g128   ·   24 layers   ·   512 tokens   ·   1 run per method</text>
+</svg>

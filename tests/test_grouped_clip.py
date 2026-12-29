@@ -1,14 +1,9 @@
-import sys
-from pathlib import Path
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from runtime_paths import setup_paths
-setup_paths()
 import torch
-from grouped_clip import grouped_outputs, auto_clip_layer_grouped
-from awq.quantize.auto_clip import auto_clip_layer
+
+from jetson_awq.baseline import auto_clip_layer
+from jetson_awq.calibration.grouped_clip import auto_clip_layer_grouped, grouped_outputs
 
 
 class GroupedClipTests(unittest.TestCase):
@@ -24,7 +19,7 @@ class GroupedClipTests(unittest.TestCase):
 
     def test_clipping_search_matches_fp32_fixture(self):
         torch.manual_seed(26)
-        w = torch.randn(64, 256) * .1
+        w = torch.randn(64, 256) * 0.1
         x = torch.randn(32, 256)
         cfg = {"q_group_size": 128, "zero_point": True}
         a = auto_clip_layer(w, x, 4, cfg, n_sample_token=32)

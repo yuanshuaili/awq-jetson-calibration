@@ -1,14 +1,14 @@
 """Check the real file and checksum handling with small, offline HTTP fixtures."""
+
 import hashlib
-from pathlib import Path
-import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
+from jetson_awq.assets import download, opt
+
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-import prepare_opt as opt
 
 
 class Reply:
@@ -47,22 +47,29 @@ class FixtureSession:
 
 class CheckpointRangeTests(unittest.TestCase):
     """Exercise bounded transfers using a six-byte checkpoint in a temporary directory."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.target = Path(tmp.name) / "pytorch_model.bin"
         self.part = self.target.with_suffix(".bin.part")
         self.digest = hashlib.sha256(b"abcdef").hexdigest()
-        self.enterContext(patch.multiple(opt, CHECKPOINT_SIZE=6, RANGE_BYTES=4, create=True))
+        self.enterContext(patch.multiple(download, CHECKPOINT_SIZE=6, RANGE_BYTES=4))
         self.sleep = self.enterContext(patch("time.sleep"))
 
     def fetch(self, session):
-        opt.ensure_asset(self.target, "https://example.invalid/pytorch_model.bin",
-                         self.digest, offline=False, session=session)
+        download.ensure_asset(
+            self.target,
+            "https://example.invalid/pytorch_model.bin",
+            self.digest,
+            offline=False,
+            session=session,
+        )
 
     def test_bounded_ranges_including_final_short_segment(self):
-        session = FixtureSession(Reply(206, b"abcd", "bytes 0-3/6"),
-                                 Reply(206, b"ef", "bytes 4-5/6"))
+        session = FixtureSession(
+            Reply(206, b"abcd", "bytes 0-3/6"), Reply(206, b"ef", "bytes 4-5/6")
+        )
         self.fetch(session)
         self.assertEqual(session.ranges, ["bytes=0-3", "bytes=4-5"])
         self.assertEqual(self.target.read_bytes(), b"abcdef")
@@ -76,9 +83,11 @@ class CheckpointRangeTests(unittest.TestCase):
                 yield b"ab"
                 raise ChunkedEncodingError("broken stream")
 
-        session = FixtureSession(Interrupted(206, b"abcd", "bytes 0-3/6"),
-                                 Reply(206, b"cd", "bytes 2-3/6"),
-                                 Reply(206, b"ef", "bytes 4-5/6"))
+        session = FixtureSession(
+            Interrupted(206, b"abcd", "bytes 0-3/6"),
+            Reply(206, b"cd", "bytes 2-3/6"),
+            Reply(206, b"ef", "bytes 4-5/6"),
+        )
         self.fetch(session)
         self.assertEqual(session.ranges, ["bytes=0-3", "bytes=2-3", "bytes=4-5"])
         self.assertEqual(self.target.read_bytes(), b"abcdef")
@@ -103,8 +112,12 @@ class CheckpointRangeTests(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), b"abcdef")
 
     def test_malformed_range_or_ignored_request_cannot_overwrite_prefix(self):
-        for response in (Reply(200, b"abcdef"), Reply(206, b"bcde", "bytes 1-4/7"),
-                         Reply(206, b"bcdef", "bytes 1-5/6"), Reply(206, b"ab", "bytes 0-1/6")):
+        for response in (
+            Reply(200, b"abcdef"),
+            Reply(206, b"bcde", "bytes 1-4/7"),
+            Reply(206, b"bcdef", "bytes 1-5/6"),
+            Reply(206, b"ab", "bytes 0-1/6"),
+        ):
             with self.subTest(headers=response.headers):
                 self.part.write_bytes(b"a")
                 with self.assertRaisesRegex(RuntimeError, "Content-Range"):
@@ -113,8 +126,9 @@ class CheckpointRangeTests(unittest.TestCase):
                 self.assertEqual(self.part.read_bytes(), b"a")
 
     def test_complete_but_incorrect_checkpoint_is_not_published(self):
-        session = FixtureSession(Reply(206, b"abcd", "bytes 0-3/6"),
-                                 Reply(206, b"e!", "bytes 4-5/6"))
+        session = FixtureSession(
+            Reply(206, b"abcd", "bytes 0-3/6"), Reply(206, b"e!", "bytes 4-5/6")
+        )
         with self.assertRaisesRegex(RuntimeError, "SHA256"):
             self.fetch(session)
         self.assertFalse(self.target.exists())
@@ -128,16 +142,18 @@ class CheckpointRangeTests(unittest.TestCase):
                 raise ConnectionError("connection dropped after the last byte")
 
         session = FixtureSession(DisconnectedAtEnd(206, b"abcdef", "bytes 0-5/6"))
-        with patch.object(opt, "RANGE_BYTES", 32):
+        with patch.object(download, "RANGE_BYTES", 32):
             self.fetch(session)
         self.assertEqual(session.ranges, ["bytes=0-5"])
         self.assertEqual(self.target.read_bytes(), b"abcdef")
 
     def test_bad_checkpoint_prefix_restarts_with_a_bounded_range(self):
         self.part.write_bytes(b"bad")
-        session = FixtureSession(Reply(206, b"def", "bytes 3-5/6"),
-                                 Reply(206, b"abcd", "bytes 0-3/6"),
-                                 Reply(206, b"ef", "bytes 4-5/6"))
+        session = FixtureSession(
+            Reply(206, b"def", "bytes 3-5/6"),
+            Reply(206, b"abcd", "bytes 0-3/6"),
+            Reply(206, b"ef", "bytes 4-5/6"),
+        )
         self.fetch(session)
         self.assertEqual(session.ranges, ["bytes=3-5", "bytes=0-3", "bytes=4-5"])
         self.assertEqual(self.target.read_bytes(), b"abcdef")
@@ -152,8 +168,13 @@ class PrepareOptTests(unittest.TestCase):
         self.digest = hashlib.sha256(b"abcdef").hexdigest()
 
     def fetch(self, session, offline=False):
-        opt.ensure_asset(self.target, "https://example.invalid/model.bin", self.digest,
-                         offline=offline, session=session)
+        download.ensure_asset(
+            self.target,
+            "https://example.invalid/model.bin",
+            self.digest,
+            offline=offline,
+            session=session,
+        )
 
     def test_offline_never_promotes_a_partial_file_or_fetches_data(self):
         self.part.write_bytes(b"abcdef")
@@ -188,8 +209,9 @@ class PrepareOptTests(unittest.TestCase):
 
     def test_server_capping_range_size_can_finish_in_multiple_responses(self):
         self.part.write_bytes(b"a")
-        session = FixtureSession(Reply(206, b"bc", "bytes 1-2/6"),
-                                 Reply(206, b"def", "bytes 3-5/6"))
+        session = FixtureSession(
+            Reply(206, b"bc", "bytes 1-2/6"), Reply(206, b"def", "bytes 3-5/6")
+        )
         self.fetch(session)
         self.assertEqual(session.ranges, ["bytes=1-", "bytes=3-"])
         self.assertEqual(self.target.read_bytes(), b"abcdef")
@@ -224,8 +246,10 @@ class PrepareOptTests(unittest.TestCase):
         self.assertFalse(self.target.exists())
 
     def test_invalid_or_oversized_partial_restarts_without_range(self):
-        for data, reply in ((b"bad", Reply(206, b"def", "bytes 3-5/6")),
-                            (b"stale data", Reply(416))):
+        for data, reply in (
+            (b"bad", Reply(206, b"def", "bytes 3-5/6")),
+            (b"stale data", Reply(416)),
+        ):
             with self.subTest(partial=data):
                 target = self.target
                 target.unlink(missing_ok=True)
@@ -242,8 +266,16 @@ class PrepareOptTests(unittest.TestCase):
 
     def test_offline_resources_match_the_evaluator_and_calibration_inputs(self):
         resources = dict((path, (url, digest)) for path, url, digest in opt.resources(ROOT))
-        expected = {"config.json", "vocab.json", "merges.txt", "special_tokens_map.json",
-                    "tokenizer_config.json", "LICENSE.md", "pytorch_model.bin", "opt-1.3b-w3-g128.pt"}
+        expected = {
+            "config.json",
+            "vocab.json",
+            "merges.txt",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "LICENSE.md",
+            "pytorch_model.bin",
+            "opt-1.3b-w3-g128.pt",
+        }
         self.assertEqual({p.name for p in resources if p.parent == ROOT / "data/opt"}, expected)
         self.assertIn(ROOT / "data/test.parquet", resources)
         for path, (url, digest) in resources.items():

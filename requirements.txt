@@ -1,0 +1,25 @@
+# Install a CUDA-enabled PyTorch compatible with the target Jetson FIRST.
+# Tested platform and environment are documented in docs/reproduction.md.
+transformers==4.46.0
+accelerate==0.34.2
+safetensors==0.8.0
+numpy==1.26.4
+tokenizers==0.20.3
+huggingface-hub==0.36.2
+pyarrow==19.0.1
+requests>=2.31,<3
+tqdm>=4.66,<5
+sentencepiece>=0.2,<0.3
+
+# Dependencies installed with --no-deps to preserve the device-specific PyTorch.
+packaging>=23,<26
+PyYAML>=6,<7
+regex>=2024.5,<2027
+filelock>=3.13,<4
+fsspec>=2024.2,<2027
+typing_extensions>=4.8,<5
+psutil>=5.9,<8
+urllib3>=1.26,<3
+certifi>=2024
+idna>=3.4,<4
+charset-normalizer>=3,<4
