@@ -1,0 +1,48 @@
+{
+  "upstream": {
+    "completed_layers": 0,
+    "peak_observed_mib": 2624.18359375,
+    "min_available_mib": 320.05078125,
+    "status": "allocator_nvml_assertion",
+    "failure": {
+      "stage": "scale_search",
+      "layer": 0
+    }
+  },
+  "grouped": {
+    "completed_layers": 24,
+    "peak_observed_mib": 1873.2841796875,
+    "min_available_mib": 1393.73828125,
+    "status": "complete",
+    "seconds": 371.55460179999994,
+    "ppl": 16.284866333007812
+  },
+  "first_layer": {
+    "4": {
+      "peak_through_search_mib": 1873.2841796875,
+      "scale_seconds": 12.823052771999983,
+      "same_scales": true,
+      "same_layer_file": true
+    },
+    "16": {
+      "peak_through_search_mib": 2080.27587890625,
+      "scale_seconds": 12.46604555099998,
+      "same_scales": true,
+      "same_layer_file": true
+    },
+    "32": {
+      "peak_through_search_mib": 2464.27490234375,
+      "scale_seconds": 12.735421630000019,
+      "same_scales": true,
+      "same_layer_file": true
+    }
+  },
+  "fc1": {
+    "batch60_peak_mib": 2112.23193359375,
+    "batch4_peak_mib": 849.2412109375,
+    "peak_reduction_pct": 59.794130680876435,
+    "same_choice": true,
+    "batch60_median_seconds": 4.421301120999942,
+    "batch4_median_seconds": 4.073148228000036
+  }
+}

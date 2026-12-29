@@ -41,6 +41,26 @@
 
 从早期版本迁移时，将 `bash one_click.sh --mode all` 改成 `./reproduce.sh`。旧版无参数启动只运行 Qwen 实验，对应现在的 `./reproduce.sh full`。新的入口也接受 `--mode paper` 等写法。
 
+### 单独运行 OPT 校准对照
+
+```bash
+./reproduce.sh compare --output-dir results/opt-compare
+python3 -B -m scripts.compare_opt results/opt-compare --summary-only
+```
+
+该模式只使用 OPT 所需的资源。默认的 `all` 保持原有三组实验。整批搜索会给 8 GB 设备带来较高内存压力，建议先保存其他工作。每次成功的完整校准会另存约 2.25 GiB 的模拟量化层，两个版本都能完成时需预留两份空间。资源已就绪时可加 `--offline --no-install`。
+
+| 阶段 | 设计与检查 | 结果文件 |
+| --- | --- | --- |
+| 上游基线 | 每次处理 60 条序列，调用上游缩放搜索和广播裁剪。若校准成功，自动评测同一测试集 | `upstream.json`、`upstream.log`、成功时生成 `upstream_ppl.json` |
+| 首层对照 | 特征采集批量固定为 4，单独将缩放候选评分批量改为 16 或 32，取改进版首层作为批量 4 的对照 | `search16.json`、`search32.json`、`grouped.json` 的首层记录 |
+| 改进版 | 每批 4 条序列，分组裁剪。校验全部 24 层后评测 140 个 WikiText-2 块 | `grouped.json`、`grouped_ppl.json` |
+| 单算子对照 | 单独保留首层 fc1 及其输入，固定实现和所有样本，每批 60 条与 4 条分别预热 1 次、测 3 次 | `fc1_60.json`、`fc1_4.json` |
+
+[调度和汇总程序](../scripts/compare_opt.py)依次启动独立进程。只有在上游缩放或裁剪阶段记录到明确的 CUDA OOM 或分配器 NVML 断言时，才允许保留失败记录继续跑其余实验。二者在 `comparison.json` 中分别标记为 `cuda_oom` 和 `allocator_nvml_assertion`。如进程被系统直接终止且没有写入异常记录，流程会停止。
+
+`comparison.json` 中的 `peak_observed_mib` 表示该次运行已观察到的 CUDA 已分配峰值。未完成的校准不计算整轮耗时、PPL 或相对加速比。首层的 `peak_through_search_mib` 从校准启动累计至缩放搜索结束。独立 fc1 的峰值在每次调用前重置，包含驻留的 fc1 权重和输入。
+
 ## 3. 核对结果
 
 先看 `deployment.json` 的 `status` 和阶段退出码，日志在 `deployment.log`。受限实验会单独记录资源异常，即使整套流程成功退出，也需检查两个 `budget_*.json` 的状态和完整层数。

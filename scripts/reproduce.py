@@ -174,6 +174,12 @@ def validate_outputs(out, mode):
         if not summary.get("qwen") or not summary.get("opt"):
             raise RuntimeError("Missing Qwen or OPT results in summary.json")
         return
+    if mode == "compare":
+        from scripts.compare_opt import summarize
+
+        if json.loads((out / "comparison.json").read_text()) != summarize(out):
+            raise RuntimeError("Comparison summary does not match raw runs")
+        return
     if mode == "edge":
         return validate_edge(out)
     if mode == "paper":
@@ -230,7 +236,7 @@ def build_commands(python, root, out, mode, no_install, offline):
     )
     commands.append(("runtime", [executable, "-B", "-c", ready]))
     opt_assets = ("opt_assets", [*run, "-m", "jetson_awq.assets.opt", *offline_args])
-    if mode == "paper":
+    if mode in ("paper", "compare"):
         commands.append(opt_assets)
     else:
         if not offline:
@@ -328,6 +334,9 @@ def experiment_commands(executable, root, out, mode, offline_args):
                         ],
                     )
                 )
+    elif mode == "compare":
+        commands.append(("pile_inputs", [*run, "-m", "jetson_awq.assets.pile", *offline_args]))
+        commands.append(("opt_comparison", [*run, "-m", "scripts.compare_opt", str(out)]))
     elif mode == "paper":
         evaluate = [*run, "-m", "jetson_awq.evaluation.opt", "--device", "cuda"]
         for method in PAPER_METHODS:
@@ -452,7 +461,7 @@ def main():
     parser = argparse.ArgumentParser(
         prog="./reproduce.sh",
         description=__doc__,
-        usage="%(prog)s [smoke|edge|paper|full|all] [options]",
+        usage="%(prog)s [smoke|edge|paper|compare|full|all] [options]",
         epilog="Examples: ./reproduce.sh smoke  |  ./reproduce.sh paper --check  |  ./reproduce.sh all --offline --no-install",
     )
     parser.add_argument(
@@ -465,10 +474,11 @@ def main():
     )
     parser.add_argument(
         "--mode",
-        choices=["full", "smoke", "edge", "paper", "all"],
+        choices=["full", "smoke", "edge", "paper", "compare", "all"],
         default="all",
         help="full: Qwen campaign; smoke: one layer; edge: Qwen calibration and "
         "budget probes; paper: OPT Table 3 comparison followed by local grouped AWQ; "
+        "compare: high-memory OPT calibration controls (opt-in); "
         "all (default): edge, paper, full and a Qwen/OPT summary",
     )
     parser.add_argument(
@@ -509,6 +519,8 @@ def main():
             print(
                 "Single-layer smoke verified. This does not rerun complete PPL or the three-seed campaign."
             )
+        elif args.mode == "compare":
+            print("OPT comparison:", out / "comparison.json")
         elif args.mode == "all":
             print("Summary:", out / "summary.json")
     except (RuntimeError, OSError) as error:

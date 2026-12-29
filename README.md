@@ -19,7 +19,7 @@ cd awq-jetson-calibration
 ./reproduce.sh smoke
 ```
 
-**一键运行全部实验**用 `./reproduce.sh`。默认依次运行 `edge`、`paper` 和 `full`，安装依赖到 `.deps/`，自动下载并校验资源。首次运行建议预留至少 10 GiB 磁盘空间。结果写入 `results/reruns/<时间戳>/`。
+**一键运行三组主实验**用 `./reproduce.sh`。默认依次运行 `edge`、`paper` 和 `full`，安装依赖到 `.deps/`，自动下载并校验资源。首次运行建议预留至少 10 GiB 磁盘空间。结果写入 `results/reruns/<时间戳>/`。
 
 | 想验证什么 | 命令 | 首先查看 |
 | :--- | :--- | :--- |
@@ -28,6 +28,9 @@ cd awq-jetson-calibration
 | 论文表 3 与本地独立校准 | `./reproduce.sh paper` | `opt_*.json` |
 | Qwen 三种子精度与裁剪基准 | `./reproduce.sh full` | `test_paired_seed*.json` |
 | 以上三组正式实验及汇总 | `./reproduce.sh all` | `summary.json`、`full/` |
+| OPT 原版搜索与分批搜索对照（单独运行） | `./reproduce.sh compare` | `comparison.json` |
+
+`compare` 会尝试在一次搜索中处理全部 60 条序列，内存压力较大，默认的 `all` 不会启动该测试。
 
 [环境配置、离线运行与中断恢复](docs/reproduction.md) · [实验对照与指标解释](docs/experiments.md)
 
@@ -43,6 +46,8 @@ cd awq-jetson-calibration
 | AWQ · Jetson 独立搜索 | — | 16.2849 |
 
 最后一行从浮点权重出发，在板上用 Pile 重新搜索 24 层的参数。两次搜索的校准样本未逐一配对，微小的 PPL 差异不足以说明新方法精度更高。低位宽实验使用模拟量化。
+
+**[OPT 分批搜索对照](docs/experiments.md#opt-13b-端侧校准对照)**　在同一台 Jetson 上，上游整批缩放搜索在首层触发 CUDA 分配器 NVML 断言。每批 4 条的方案完成全部 24 层。独立测量首层 fc1 时，将评分批量从 60 调至 4，CUDA 已分配峰值下降 59.79%，选出的缩放系数相同。
 
 ## 项目结构
 

@@ -18,7 +18,7 @@ import transformers
 from transformers import OPTConfig
 
 from jetson_awq.assets.pile import OUTPUT_SHA256
-from jetson_awq.baseline import pseudo_quantize_tensor, scale_fc_fc, scale_ln_fcs
+from jetson_awq.baseline import auto_scale_block, pseudo_quantize_tensor, scale_fc_fc, scale_ln_fcs
 from jetson_awq.calibration.edge import (
     OPT_HASH,
     QCFG,
@@ -139,9 +139,30 @@ def find_scales(layer, features, batch):
 
 
 @torch.no_grad()
-def calibrate_layer(layer, x, batch):
+def calibrate_layer(
+    layer, x, batch, *, scale_search="batched", backend="grouped", search_batch=None, progress=None
+):
+    """Keep activation capture identical across scale and clipping implementations."""
+    if scale_search not in ("upstream", "batched") or backend not in ("grouped", "broadcast"):
+        raise ValueError("Unsupported OPT calibration policy")
+    progress = {} if progress is None else progress
+    progress["stage"] = "feature_capture"
     nxt, features = collect_features(layer, x, batch)
-    groups, logs = find_scales(layer, features, batch)
+    sync(x.device)
+    progress["stage"] = "scale_search"
+    start = time.perf_counter()
+    if scale_search == "upstream":
+        # Run the unmodified upstream search. It returns CPU scales, not grid indices.
+        groups = auto_scale_block(layer, {}, 3, QCFG, features)
+        groups = [(prev, names, scale.to(x.device)) for prev, names, scale in groups]
+        logs = []
+    else:
+        groups, logs = find_scales(layer, features, search_batch or batch)
+    sync(x.device)
+    scale_seconds = time.perf_counter() - start
+    # This is cumulative from calibration start, not an isolated operator peak.
+    peak_to_search = torch.cuda.max_memory_allocated() / 2**20 if x.is_cuda else None
+    progress["stage"] = "apply_scales"
     # The reference implementation divides the features before decimation.
     # A channelwise division commutes with row selection. Save only used rows.
     sampled = {}
@@ -155,12 +176,13 @@ def calibrate_layer(layer, x, batch):
         sampled[names[-1]] = sample_rows(features.pop(names[0])) / scale
     sync(x.device)
     start = time.perf_counter()
-    bounds = {
-        n: clip_threshold(layer.get_submodule(n).weight, z, 3, "grouped")
-        for n, z in sampled.items()
-    }
+    bounds = {}
+    for n, z in sampled.items():
+        progress["stage"] = "clip/" + n
+        bounds[n] = clip_threshold(layer.get_submodule(n).weight, z, 3, backend)
     sync(x.device)
     clip_seconds = time.perf_counter() - start
+    progress["stage"] = "quantize"
     for name, m in layer.named_modules():
         if isinstance(m, torch.nn.Linear):
             if name in bounds:
@@ -170,6 +192,9 @@ def calibrate_layer(layer, x, batch):
     return nxt, dict(
         scale_indices=[e["index"] for e in logs],
         searches=logs,
+        scale_seconds=scale_seconds,
+        peak_through_search_mib=peak_to_search,
+        scale_sha256={prev: tensor_sha256(scale) for prev, _, scale in groups},
         clip_seconds=clip_seconds,
         threshold_sha256={k: tensor_sha256(v) for k, v in bounds.items()},
         rows_per_clip={k: len(z) for k, z in sampled.items()},
@@ -183,7 +208,12 @@ def main():
     p.add_argument("--save-dir", required=True, type=Path)
     p.add_argument("--batch", type=int, default=4, help="Complete 512-token sequences per forward")
     p.add_argument("--layers", type=int, default=24)
+    p.add_argument("--scale-search", choices=["upstream", "batched"], default="batched")
+    p.add_argument("--clip-backend", choices=["broadcast", "grouped"], default="grouped")
+    p.add_argument("--search-batch", type=int, help="Only override scale scoring batch size")
     args = p.parse_args()
+    if args.search_batch is not None and (args.search_batch < 1 or args.scale_search == "upstream"):
+        p.error("--search-batch requires batched search and a positive size")
     if args.out.exists() or args.save_dir.exists() or args.batch < 1 or not 1 <= args.layers <= 24:
         p.error("Require fresh output paths, positive batch size and 1..24 layers")
     torch.set_num_threads(4)
@@ -208,7 +238,9 @@ def main():
         started=datetime.now().astimezone().isoformat(),
         model="facebook/opt-1.3b",
         weight_sha256=OPT_HASH,
-        backend="grouped",
+        backend=args.clip_backend,
+        scale_search=args.scale_search,
+        search_batch=len(ids) if args.scale_search == "upstream" else args.search_batch or args.batch,
         device="cuda",
         torch=torch.__version__,
         transformers=transformers.__version__,
@@ -235,6 +267,7 @@ def main():
                 ROOT / "jetson_awq/calibration/edge.py",
                 ROOT / "jetson_awq/calibration/grouped_clip.py",
                 ROOT / "third_party/llm-awq-local/awq/quantize/auto_scale.py",
+                ROOT / "third_party/llm-awq-local/awq/quantize/auto_clip.py",
                 ROOT / "third_party/llm-awq-local/awq/quantize/quantizer.py",
             ]
         },
@@ -242,16 +275,22 @@ def main():
     atomic_json(args.out, rec)
     gc.collect()
     sync(device)
+    progress = {"stage": "embedding"}
     start = time.perf_counter()
     try:
         with monitor(rec["memory"], device):
             x = embedding(path, ids, torch.float16, True).to(device)
             for i in range(args.layers):
+                progress.update(layer=i, stage="load_layer")
                 if available_mib() < 550:
                     raise MemoryError("Low system memory before next layer")
                 t = time.perf_counter()
                 layer = load_model_layer(path, cfg, i, device, torch.float16, True)
-                x, info = calibrate_layer(layer, x, args.batch)
+                x, info = calibrate_layer(
+                    layer, x, args.batch, scale_search=args.scale_search,
+                    backend=args.clip_backend, search_batch=args.search_batch, progress=progress,
+                )
+                progress["stage"] = "write_layer"
                 sync(device)
                 info["compute_seconds"] = time.perf_counter() - t
                 target = args.save_dir / f"layer_{i:02d}.pt"
@@ -270,6 +309,7 @@ def main():
             status="complete" if len(rec["layers"]) == cfg.num_hidden_layers else "partial",
             wall_seconds=time.perf_counter() - start,
             compute_seconds=sum(x["compute_seconds"] for x in rec["layers"]),
+            scale_seconds=sum(x["scale_seconds"] for x in rec["layers"]),
             clip_seconds=sum(x["clip_seconds"] for x in rec["layers"]),
         )
         if rec["status"] == "complete":
@@ -280,6 +320,8 @@ def main():
                     for k in (
                         "status",
                         "backend",
+                        "scale_search",
+                        "search_batch",
                         "model",
                         "weight_sha256",
                         "bits",
@@ -290,7 +332,10 @@ def main():
                 },
             )
     except Exception as exc:
-        rec.update(status="failed", error=str(exc))
+        rec.update(
+            status="failed", error=str(exc), error_type=type(exc).__name__,
+            failure=progress, elapsed_before_error_s=time.perf_counter() - start,
+        )
         raise
     finally:
         atomic_json(args.out, rec)

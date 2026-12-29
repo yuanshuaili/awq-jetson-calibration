@@ -54,6 +54,32 @@ class StreamTests(unittest.TestCase):
         for n, v in self.layer.state_dict().items():
             torch.testing.assert_close(v, ref.state_dict()[n], rtol=1e-4, atol=1e-6)
 
+    @torch.no_grad()
+    def test_upstream_search_and_broadcast_are_selectable(self):
+        from unittest.mock import patch
+
+        # Upstream snapshots use .cpu() and need a copy on a CPU-only fixture.
+        layer = copy.deepcopy(self.layer)
+        with patch.object(oc, "auto_scale_block", wraps=auto_scale_block) as search, \
+             patch.object(oc, "clip_threshold", wraps=oc.clip_threshold) as clip:
+            y, record = oc.calibrate_layer(layer, self.x, 2, scale_search="upstream",
+                                           backend="broadcast")
+        search.assert_called_once()
+        self.assertEqual([c.args[3] for c in clip.call_args_list], ["broadcast"] * 4)
+        self.assertEqual(len(record["scale_sha256"]), 4)
+        self.assertEqual(y.shape, self.x.shape)
+        self.assertEqual(record["scale_indices"], [])
+        self.assertGreater(record["scale_seconds"], 0)
+
+    def test_scale_batch_is_independent_of_feature_collection(self):
+        from unittest.mock import patch
+
+        with patch.object(oc, "find_scales", wraps=oc.find_scales) as search, \
+             patch.object(oc, "collect_features", wraps=oc.collect_features) as capture:
+            oc.calibrate_layer(self.layer, self.x, 2, search_batch=5)
+        self.assertEqual(capture.call_args.args[-1], 2)
+        self.assertEqual(search.call_args.args[-1], 5)
+
     def test_sampling_flattens_before_stride(self):
         x = torch.arange(60 * 512 * 2).reshape(60, 512, 2)
         self.assertTrue(torch.equal(oc.sample_rows(x), x.view(-1, 2)[::60]))
